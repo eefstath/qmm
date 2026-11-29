@@ -18,9 +18,12 @@ python3 get-pip.py
 rm get-pip.py
 
 pip install --upgrade pip				# Install modules
-pip install numpy matplotlib networkx \
-            qiskit qiskit-aer qiskit-ibm-runtime \
-            jupytext jupyterlab ipykernel python-dotenv
+pip install numpy matplotlib \
+	networkx \
+	pyqsp pennylane \
+	qiskit qiskit-aer qiskit-ibm-runtime \
+	jupytext jupyterlab \
+	ipykernel python-dotenv
 
 echo "> Modules installed..."
 

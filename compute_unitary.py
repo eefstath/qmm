@@ -26,6 +26,17 @@
 # **MSc**: Quantum Computing and Quantum Technologies <br>
 # **University**: Demokritus University of Thrace <br>
 # **Supervisor**:  <br>
+#
+# ---
+#
+# **Thesis Description**: <br>
+# Quantum Markov models for choice modelling and decision making.
+# Classical Markov models introduce a dynamic dimension to choice modelling by capturing the
+# sequential nature of decision-making. Quantum Markov Models (QMMs) incorporate contextuality,
+# superposition of preferences, interference effects, and order-dependent outcomes, features
+# inadequately modelled by classical models. QMMs use superposition, entanglement, and interference
+# in choice and decision processes. A quantum algorithm for QMMs will be developed and applied in
+# both choice modelling and decision making.
 
 # %% [markdown]
 # <div style="background-color: #E0E0E0;
@@ -33,7 +44,6 @@
 #             padding-left: 5px;
 #             border-radius: 8px">
 # <h5>Note</h5>
-# <b><sup>{X}</sup></b> is a placeholder for <b>definitions</b> (created by myself) <br>
 # <b><sup>[Y]</sup></b> is a placeholder for <b>references</b>
 
 # %% [markdown]
@@ -215,7 +225,7 @@
 
 # %% [markdown]
 # ## <a id="quantum-basics-title-anchor"> Quantum Basics
-
+#
 # ### <a id="partial-norm-subtitle-anchor"> Partial Measurement & Renormalization
 # - **Partial Measurement**<sup>[[13]](#qc-anchor)</sup><br>
 #   Measuring some of the qubits of a multi-qubit system in the computational basis resulting in the collapsing of the qubit in a basis state.
@@ -268,6 +278,7 @@ import numpy as np
 from scipy.linalg import sqrtm
 import networkx as nx                                   # Graph Options ▼
 import matplotlib.pyplot as plt
+import pennylane as qml                                 # Pennylane ▼
 import qiskit                                           # Qiskit ▼
 from qiskit import *
 from qiskit_aer import *
@@ -713,6 +724,94 @@ def calc_betas(matrix1, matrix2):
 
     return betas
 
+# %% {"jupyter": {"source_hidden": true}}
+# *** AI generated *** QSVT
+# NEEDS FIXING: My matrices are ROW normalized (each row sum = 1) and NOT COL!
+# def qsvt_step_transition(matrix, current, steps=1):
+#     print_log('debug', ">>> Starting function: qsvt_step_transition")
+#
+#     print_log('debug', ">>> Matrix input:\n", matrix)
+#     print_log('debug', ">>> Current step probabilities: ", current)
+#     print_log('debug', ">>> Steps to run: ", steps)
+#
+#     # Input check
+#     if (len(current) != len(matrix[0])):
+#         print_log('error', 'Current Step Probability matrix does not have column dim equal to Transition Matrix row dim')
+#     if (steps <= 0):
+#         print_log('error', 'Number of transition steps cannot be less or equal to 0')
+def qsvt_step_transition(T, prob_vector, steps=1):
+    """
+    Equivalent to step_transition using QSVT.
+
+    Parameters:
+    - T: 2D numpy array, classical stochastic transition matrix (columns sum to 1).
+    - prob_vector: 1D numpy array, initial probability distribution (sums to 1).
+    - steps: int (t), number of transition steps to compute (P(x) = x^t).
+
+    Returns:
+    - new_prob_vector: 1D numpy array, state probabilities after `steps` transitions.
+    """
+    prob_vector = np.array(prob_vector, dtype=float)
+    dim_system = len(prob_vector)
+    n_sys_wires = int(np.ceil(np.log2(dim_system)))
+
+    # Pad probability vector to power of 2 if needed
+    if len(prob_vector) < 2**n_sys_wires:
+        padded_prob = np.zeros(2**n_sys_wires)
+        padded_prob[:dim_system] = prob_vector
+        prob_vector = padded_prob
+
+    # 1. Map probabilities to quantum probability amplitudes: |psi_0> = sum(sqrt(p_i) |i>)
+    initial_amplitudes = np.sqrt(prob_vector)
+    initial_amplitudes /= np.linalg.norm(initial_amplitudes)
+
+    # 2. Operator normalization: C = T / s such that ||C||_2 <= 1
+    # For a square block-encoding embedding in PennyLane, 1 ancilla qubit is added
+    s = np.linalg.norm(T, 2)
+    C = T / s if s > 1.0 else T
+    norm_factor = s if s > 1.0 else 1.0
+
+    # 3. Setup Wires: Wire 0 is Ancilla, Wire 1..n are System
+    n_total_wires = n_sys_wires + 1
+    ancilla_wire = 0
+    sys_wires = list(range(1, n_total_wires))
+    all_wires = [ancilla_wire] + sys_wires
+
+    # 4. Define target polynomial P(x) = x^t
+    # In ascending coefficient order: [c_0, c_1, ..., c_steps]
+    target_poly = [0.0] * steps + [1.0]
+
+    dev = qml.device("default.qubit", wires=all_wires)
+
+    @qml.qnode(dev)
+    def circuit():
+        # Prepare initial state in system register
+        qml.StatePrep(initial_amplitudes, wires=sys_wires)
+
+        # Apply QSVT: encodes C and applies P(C) = C^steps
+        qml.qsvt(
+            C,
+            target_poly,
+            encoding_wires=all_wires,
+            block_encoding="embedding"
+        )
+        return qml.state()
+
+    # Execute circuit
+    raw_state = circuit()
+
+    # 5. Extract state where ancilla is |0>
+    # In PennyLane wire order [ancilla, sys...], ancilla=0 corresponds to the first half of indices
+    half_dim = 2**n_sys_wires
+    projected_amplitudes = raw_state[:half_dim][:dim_system]
+
+    # Account for normalization factor (C^t = (T/s)^t -> T^t = s^t * C^t)
+    unnormalized_probs = np.abs(projected_amplitudes)**2 * (norm_factor**(2 * steps))
+
+    # Normalize to form a valid classical probability distribution
+    new_prob_vector = unnormalized_probs / np.sum(unnormalized_probs)
+    return new_prob_vector
+
 
 # %% {"jupyter": {"source_hidden": true}}
 # Find T-step transition probability matrix
@@ -744,7 +843,6 @@ def step_transition(matrix, current, steps=1):
     print_log('debug', ">>> Target transition step probability matrix: ", t_trans)
 
     return t_trans
-
 
 # %% {"jupyter": {"source_hidden": true}}
 # Find next step in Markov Chain using t-step transition with t=1
@@ -1150,19 +1248,19 @@ print_log('info', "Quantum Circuit:\n", get_decomposed_circuit(code_circuit))
 # %% [markdown]
 # ### <a id="quantum-pennylane-example-subtitle-anchor"> Quantum Pennylane Example
 #
-# Non Unitary Matrix example
+# Non Unitary Matrix example (COL normalized)
 # <sup>[[6]](#pennylane-example-ref-anchor)</sup>
 #
 # $$ B =
 # \begin{pmatrix}
-# 0.1 & 0.2 \\\\
-# 0.3 & 0.4
+# 0.6 & 0.2 \\\\
+# 0.4 & 0.8
 # \end{pmatrix}
 # $$
 
 # %%
 # Oneliners example for Pennylane example:
-pennylane_matrix=np.array([[0.1, 0.2], [0.3, 0.4]])
+pennylane_matrix=np.array([[0.6, 0.2], [0.4, 0.8]])
 print_log('info', "Matrix:\n", pennylane_matrix)
 pennylane_norm = calc_norm(pennylane_matrix)
 pennylane_unitary = calc_unitary(pennylane_matrix, pennylane_norm)
@@ -1175,6 +1273,27 @@ print_log('info', "Is top left corner of Unitary equal to initial matrix, based 
 # Quantum circuit of Pennylane example:
 pennylane_circuit = create_unitary_circuit(pennylane_unitary)
 print_log('info', "Quantum PennyLane Circuit:\n", get_decomposed_circuit(pennylane_circuit))
+
+# %%
+# QSVT examples
+T = np.array([
+     [0.6, 0.2],
+     [0.4, 0.8]
+])
+
+# Initial probability matrix / vector: state |0> with probability 1
+S0 = np.array([1.0, 0.0])
+
+# Run 2 transition steps
+steps = 1
+S_qsvt = qsvt_step_transition(pennylane_matrix, S0, steps=steps)
+
+# Classical validation: S_2 = T^2 * S_0
+S_classical = np.linalg.matrix_power(pennylane_matrix, steps) @ S0
+# S_classical = step_transition(T, S0, steps=steps)
+
+print(f"QSVT Result after {steps} steps:     ", np.round(S_qsvt, 4))
+print(f"Classical Result after {steps} steps:", np.round(S_classical, 4))
 
 # %% [markdown]
 # ## <a id="appendix-title-anchor"> Appendix
